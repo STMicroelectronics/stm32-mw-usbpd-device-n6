@@ -16,10 +16,69 @@ The USB-PD device driver provides a set of functions to manage the physical laye
 
 - Timer server to handle GOODCRC, PRL repetition timing
 
-The USB-PD device driver is developed following the Universal Serial Bus Power Delivery Specification Revision 3.0, V2.0 (August 29, 2019) and Universal Serial Bus type-C Cable 
+The USB-PD device driver is developed following the Universal Serial Bus Power Delivery Specification Revision 3.2, V1.1 (October, 2024) and Universal Serial Bus type-C Cable
 and Connector Specification, Revision 2.0 (August, 2019).
 
 # Update History
+
+<label for="collapse-section3" aria-hidden="true">V1.1.0 / 23-Jan-2026</label>
+<div>
+
+## Main Changes
+
+  Headline
+  --------
+  Add support of Debug Accessory Mode (DAM) in Sink mode
+  Fix USBPD timer config value
+
+## Known limitations
+
+  Outstanding bugs list : None
+
+  Requirements not met or planned in a forthcoming release : None
+
+## Supported Devices and boards
+
+  All STM32N6xx devices embedding USBPD IP
+
+## Backward compatibility
+
+  No compatibility break with previous version
+
+## Dependencies
+
+ This software release is compatible with USB-C Power Delivery Core Stack Library v5.4.0
+
+</div>
+
+<label for="collapse-section2" aria-hidden="true">V1.0.1 / 25-Sep-2025</label>
+<div>
+
+## Main Changes
+
+  Headline
+  --------
+  SLA0044 Legal terms updated to latest revision (Rev 6 / October 2025)
+
+## Known limitations
+
+  Outstanding bugs list : None
+
+  Requirements not met or planned in a forthcoming release : None
+
+## Supported Devices and boards
+
+  All STM32N6xx devices embedding USBPD IP
+
+## Backward compatibility
+
+  No compatibility break with previous version
+
+## Dependencies
+
+ This software release is compatible with USB-C Power Delivery Core Stack Library v5.3.1
+
+</div>
 
 <label for="collapse-section1" aria-hidden="true">V1.0.0 / 11-April-2023</label>
 <div>

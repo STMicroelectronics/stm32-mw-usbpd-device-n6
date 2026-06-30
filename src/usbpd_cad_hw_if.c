@@ -82,6 +82,9 @@ typedef enum
   USBPD_CAD_STATE_CTVPD_UNATTACHED        = 19U,
   USBPD_CAD_STATE_CTVPD_ATTACHED          = 20U
 #endif /* USBPDCORE_VPD */
+#if defined(_DEBUG_ACCESSORY)
+  USBPD_CAD_STATE_ATTACHED_DEBUG_ACCESSORY= 21U,  /*!< USBPD CAD State attached.Debug.Accessory            */
+#endif
 } USBPD_CAD_STATE;
 /**
   * @}
@@ -107,12 +110,12 @@ typedef enum
 typedef struct
 {
   CCxPin_TypeDef                     cc                     : 2;
-  CAD_HW_Condition_TypeDef           CurrentHWcondition     : 3;
+  CAD_HW_Condition_TypeDef           CurrentHWcondition     : 4;
   uint32_t                           CAD_tDebounce_flag     : 1;
   uint32_t                           CAD_tDebounceAcc_flag  : 1;
   uint32_t                           CAD_ErrorRecoveryflag  : 1;
   uint32_t                           CAD_ResistorUpdateflag : 1;
-  USBPD_CAD_STATE                    cstate                 : 5; /* Current state  */
+  USBPD_CAD_STATE                    cstate                 : 6; /* Current state  */
   uint32_t                           CAD_Accessory_SRC      : 1;
   uint32_t                           CAD_Accessory_SNK      : 1;
   uint32_t                           reserved               : 1;
@@ -136,14 +139,16 @@ typedef struct
   */
 
 /* Private define ------------------------------------------------------------*/
-#define CAD_TPDDEBOUCE_THRESHOLD         12u          /**< tPDDebounce threshold between 10 to 20ms           */
-#define CAD_TCCDEBOUCE_THRESHOLD         120u         /**< tCCDebounce threshold between 100 to 200ms         */
+#define CAD_TPDDEBOUNCE_THRESHOLD        12u          /**< tPDDebounce threshold between 10 to 20ms           */
+#define CAD_TCCDEBOUNCE_THRESHOLD        120u         /**< tCCDebounce threshold between 100 to 200ms         */
 #define CAD_TSRCDISCONNECT_THRESHOLD     2u           /**< tSRCDisconnect detach threshold between 0 to 20ms  */
 #define CAD_INFINITE_TIME                0xFFFFFFFFu  /**< infinite time to wait a new interrupt event        */
 #define CAD_TERROR_RECOVERY_TIME         26u          /**< tErrorRecovery min 25ms                            */
 #define CAD_DEFAULT_TIME                 2u           /**< default transition timing of the state machine     */
 #define CAD_ACCESSORY_TOGGLE             40u          /**< toggle time for snk accessory detection            */
 #define CAD_TVPDDETACH                   10u          /**< tVPDDetach timing between 10 and 20 ms             */
+#define CAD_TRPVALUECHANGE               5u           /**< tRpValueChange Time a Sink port shall wait before
+                                                          it can determine that there has been a change in Rp */
 
 #if defined(_DRP) || defined(_SRC)
 #define CAD_DETACH_POLLING               40u
@@ -175,6 +180,10 @@ static void CAD_Check_HW_SRC(uint8_t PortNum);
 static uint32_t ManageStateAttachedWait_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_TypeDef *pCCXX);
 static uint32_t ManageStateAttached_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_TypeDef *pCCXX);
 static uint32_t ManageStateDetached_SNK(uint8_t PortNum);
+#if defined(_DEBUG_ACCESSORY)
+static uint32_t ManageStateAttached_DebugAccessory_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_TypeDef *pCCXX);
+void HW_OrientationDetection (uint8_t PortNum);
+#endif
 static void     CAD_Check_HW_SNK(uint8_t PortNum);
 #endif /* _DRP || _SNK */
 
@@ -200,6 +209,9 @@ static uint32_t ManageStateAttached_SRC(uint8_t PortNum, USBPD_CAD_EVENT *pEvent
 static uint32_t ManageStateDetached_DRP(uint8_t PortNum);
 #endif /* _DRP */
 
+#if defined (_DRP) && defined (_DEBUG_ACCESSORY)
+static uint32_t ManageStateAttached_DebugAccessory_DRP(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_TypeDef *pCCXX);
+#endif
 
 #if defined(_SNK)
 static uint32_t CAD_StateMachine_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_TypeDef *pCCXX);
@@ -445,7 +457,11 @@ uint32_t CAD_StateMachine_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_T
     case USBPD_CAD_STATE_ATTACHED:
       _timing = ManageStateAttached_SNK(PortNum, pEvent, pCCXX);
       break;
-
+#if defined(_DEBUG_ACCESSORY)
+    case USBPD_CAD_STATE_ATTACHED_DEBUG_ACCESSORY:
+      _timing = ManageStateAttached_DebugAccessory_SNK(PortNum, pEvent, pCCXX);
+      break;
+#endif /* _DEBUG_ACCESSORY */
 #if defined(_ACCESSORY_SNK)
     case USBPD_CAD_STATE_UNATTACHED_ACCESSORY:
     {
@@ -503,8 +519,8 @@ uint32_t CAD_StateMachine_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_T
       {
         case LL_UCPD_SRC_CC1_VRA | LL_UCPD_SRC_CC2_VRA :      /* Audio accessory */
         {
-          /* Check if the device is still connected after the debouce timing */
-          if (HAL_GetTick() - _handle->CAD_tDebounce_start > CAD_TCCDEBOUCE_THRESHOLD)
+          /* Check if the device is still connected after the debounce timing */
+          if (HAL_GetTick() - _handle->CAD_tDebounce_start > CAD_TCCDEBOUNCE_THRESHOLD)
           {
             _handle->cstate = USBPD_CAD_STATE_AUDIO_ACCESSORY;
             *pEvent = USBPD_CAD_EVENT_ACCESSORY;
@@ -515,7 +531,7 @@ uint32_t CAD_StateMachine_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_T
         case  LL_UCPD_SRC_CC1_VRD | LL_UCPD_SRC_CC2_VRA:   /* VPD CC1 */
         case  LL_UCPD_SRC_CC1_VRA | LL_UCPD_SRC_CC2_VRD:   /* VPD CC2 */
         {
-          if (HAL_GetTick() - _handle->CAD_tDebounce_start > CAD_TCCDEBOUCE_THRESHOLD)
+          if (HAL_GetTick() - _handle->CAD_tDebounce_start > CAD_TCCDEBOUNCE_THRESHOLD)
           {
             _handle->cstate = USBPD_CAD_STATE_POWERED_ACCESSORY;
             *pEvent = USPPD_CAD_EVENT_VPD;
@@ -537,7 +553,7 @@ uint32_t CAD_StateMachine_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_T
 #endif /* USBPDCORE_VPD */
         default :
         {
-          if ((HAL_GetTick() - _handle->CAD_tDebounce_start) > CAD_TCCDEBOUCE_THRESHOLD)
+          if ((HAL_GetTick() - _handle->CAD_tDebounce_start) > CAD_TCCDEBOUNCE_THRESHOLD)
           {
             /* Get the time of this event */
             _handle->CAD_tToggle_start = HAL_GetTick();
@@ -552,7 +568,7 @@ uint32_t CAD_StateMachine_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_T
 
     case USBPD_CAD_STATE_AUDIO_ACCESSORY:
     {
-      /* Check if the device is still connected after the debouce timing */
+      /* Check if the device is still connected after the debounce timing */
       if ((LL_UCPD_SRC_CC1_VRA != (Ports[PortNum].husbpd->SR & UCPD_SR_TYPEC_VSTATE_CC1))
           && (LL_UCPD_SRC_CC2_VRA != (Ports[PortNum].husbpd->SR & UCPD_SR_TYPEC_VSTATE_CC2)))
       {
@@ -560,11 +576,11 @@ uint32_t CAD_StateMachine_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_T
         {
           _handle->CAD_tDebounce_start = HAL_GetTick();
           _handle->CAD_tDebounce_flag = USBPD_TRUE;
-          _timing = CAD_TCCDEBOUCE_THRESHOLD + 49U;
+          _timing = CAD_TCCDEBOUNCE_THRESHOLD + 49U;
         }
         else
         {
-          if ((HAL_GetTick() - _handle->CAD_tDebounce_start) > (CAD_TCCDEBOUCE_THRESHOLD + 50U))
+          if ((HAL_GetTick() - _handle->CAD_tDebounce_start) > (CAD_TCCDEBOUNCE_THRESHOLD + 50U))
           {
             _handle->CAD_tToggle_start = HAL_GetTick();
             _handle->CAD_tDebounce_flag = USBPD_FALSE;
@@ -879,6 +895,12 @@ uint32_t CAD_StateMachine_DRP(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_T
     case USBPD_CAD_STATE_ATTACHED_WAIT:
       _timing = ManageStateAttachedWait_DRP(PortNum, pEvent, pCCXX);
       break;
+
+#if defined(_DEBUG_ACCESSORY)
+    case USBPD_CAD_STATE_ATTACHED_DEBUG_ACCESSORY:
+      _timing = ManageStateAttached_DebugAccessory_DRP(PortNum, pEvent, pCCXX);
+      break;
+#endif /* _DEBUG_ACCESSORY */
 
 #if defined(_ACCESSORY_SRC)
     case USBPD_CAD_STATE_ACCESSORY:
@@ -1221,8 +1243,48 @@ void CAD_Check_HW_SNK(uint8_t PortNum)
     _handle->cc = CC2;
     Ports[PortNum].params->SNKExposedRP_AtAttach = CC2_value >> UCPD_SR_TYPEC_VSTATE_CC2_Pos;;
   }
+  if ((CC1_value != LL_UCPD_SNK_CC1_VOPEN) && (CC2_value != LL_UCPD_SNK_CC2_VOPEN))
+  {
+    _handle->CurrentHWcondition = HW_Debug_Attachment;
+    Ports[PortNum].params->DebugAccessory = DAM_TS_SINK;
+  }
 }
 #endif /* _DRP || _SNK */
+
+#if defined(_DEBUG_ACCESSORY)
+void HW_OrientationDetection (uint8_t PortNum)
+{
+  uint32_t CC1_value;
+  uint32_t CC2_value;
+
+  CAD_HW_HandleTypeDef *_handle = &CAD_HW_Handles[PortNum];
+  _handle->cc  = CCNONE;
+
+  /* Extract voltage level for CC1 and CC2 */
+  CC1_value = (Ports[PortNum].husbpd->SR & UCPD_SR_TYPEC_VSTATE_CC1) >> UCPD_SR_TYPEC_VSTATE_CC1_Pos;
+  CC2_value = (Ports[PortNum].husbpd->SR & UCPD_SR_TYPEC_VSTATE_CC2) >> UCPD_SR_TYPEC_VSTATE_CC2_Pos;
+
+  /* Compare voltage levels to determine active CC pin */
+  if (CC1_value > CC2_value)
+  {
+    _handle->cc = CC1;
+    Ports[PortNum].params->SNKExposedRP_AtAttach = CC1_value;
+  }
+  else if (CC2_value > CC1_value)
+  {
+    _handle->cc = CC2;
+    Ports[PortNum].params->SNKExposedRP_AtAttach = CC2_value;
+  }
+  else
+  {
+    /* Equal voltage levels: orientation undetermined or no attach */
+    _handle->CurrentHWcondition = HW_Detachment;
+    _handle->cc = CCNONE;
+    Ports[PortNum].params->SNKExposedRP_AtAttach = 0;
+  }
+}
+#endif
+
 
 #if defined(_DRP) || defined(_SRC)
 /**
@@ -1254,9 +1316,25 @@ void CAD_Check_HW_SRC(uint8_t PortNum)
   | 1: Sink   |                   |             |xx vRa|vRdUSB| vRd1.5 |vRd3.0|
   -----------------------------------------------------------------------------
   */
+#if defined(_LOW_POWER) || defined(USBPDM1_VCC_FEATURE_ENABLED)
+  /* Enable type C state machine */
+  CLEAR_BIT(Ports[PortNum].husbpd->CR, UCPD_CR_CC1TCDIS | UCPD_CR_CC2TCDIS);
 
+  for (int32_t index = 0; index < CAD_DELAY_READ_CC_STATUS; index++)
+  {
+    __DSB();
+  };
+
+  /* Read the CC line */
   CC1_value = (Ports[PortNum].husbpd->SR & UCPD_SR_TYPEC_VSTATE_CC1) >> UCPD_SR_TYPEC_VSTATE_CC1_Pos;
   CC2_value = (Ports[PortNum].husbpd->SR & UCPD_SR_TYPEC_VSTATE_CC2) >> UCPD_SR_TYPEC_VSTATE_CC2_Pos;
+
+  /* Disable the C state machine */
+  SET_BIT(Ports[PortNum].husbpd->CR, UCPD_CR_CC1TCDIS | UCPD_CR_CC2TCDIS);
+#else
+  CC1_value = (Ports[PortNum].husbpd->SR & UCPD_SR_TYPEC_VSTATE_CC1) >> UCPD_SR_TYPEC_VSTATE_CC1_Pos;
+  CC2_value = (Ports[PortNum].husbpd->SR & UCPD_SR_TYPEC_VSTATE_CC2) >> UCPD_SR_TYPEC_VSTATE_CC2_Pos;
+#endif /* _LOW_POWER || USBPDM1_VCC_FEATURE_ENABLED */
 
 #if !defined(_RTOS)
   /* Workaround linked to issue with Ellisys test TD.PC.E5
@@ -1382,7 +1460,7 @@ static uint32_t ManageStateDetached_SRC(uint8_t PortNum)
   /* Change the status on the basis of the HW event given by CAD_Check_HW() */
   if (_handle->CurrentHWcondition == HW_Detachment)
   {
-#ifdef _LOW_POWER
+#if defined(_LOW_POWER)
     /* Value returned for a SRC */
     _timing = CAD_DETACH_POLLING;
 #else
@@ -1473,7 +1551,7 @@ static uint32_t ManageStateDetached_DRP(uint8_t PortNum)
 static uint32_t ManageStateAttachedWait_SRC(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_TypeDef *pCCXX)
 {
   CAD_HW_HandleTypeDef *_handle = &CAD_HW_Handles[PortNum];
-  uint32_t _timing = 2;
+  uint32_t _timing = CAD_DEFAULT_TIME;
 
   /* Evaluate elapsed time in Attach_Wait state */
   uint32_t CAD_tDebounce = HAL_GetTick() - _handle->CAD_tDebounce_start;
@@ -1485,11 +1563,11 @@ static uint32_t ManageStateAttachedWait_SRC(uint8_t PortNum, USBPD_CAD_EVENT *pE
     {
       /* Reset the timing because VBUS threshold not yet reach */
       _handle->CAD_tDebounce_start = HAL_GetTick();
-      return CAD_TCCDEBOUCE_THRESHOLD;
+      return CAD_TCCDEBOUNCE_THRESHOLD;
     }
 
     /* Check tCCDebounce */
-    if (CAD_tDebounce > CAD_TCCDEBOUCE_THRESHOLD)
+    if (CAD_tDebounce > CAD_TCCDEBOUNCE_THRESHOLD)
     {
       switch (_handle->CurrentHWcondition)
       {
@@ -1533,7 +1611,7 @@ static uint32_t ManageStateAttachedWait_SRC(uint8_t PortNum, USBPD_CAD_EVENT *pE
           break;
       } /* End of switch */
       *pCCXX = _handle->cc;
-      _timing = 2;
+      _timing = CAD_DEFAULT_TIME;
     }
     /* Reset the flag for CAD_tDebounce */
     _handle->CAD_tDebounce_flag = USBPD_FALSE;
@@ -1582,7 +1660,7 @@ static uint32_t ManageStateEMC(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_
       _handle->cstate = USBPD_CAD_STATE_ATTACHED_WAIT;
       _handle->CAD_tDebounce_start = HAL_GetTick() - 5u;  /* This is only to check cable presence */
       BSP_USBPD_PWR_VBUSInit(PortNum);
-      _timing = 2;
+      _timing = CAD_DEFAULT_TIME;
       break;
     case HW_PwrCable_NoSink_Attachment:
     default :
@@ -1597,7 +1675,7 @@ static uint32_t ManageStateEMC(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_
         _timing = 0;
       }
 #else
-      _timing = 2;
+      _timing = CAD_DEFAULT_TIME;
 #endif /* _DRP */
       break;
   }
@@ -1660,6 +1738,15 @@ static uint32_t ManageStateAttachedWait_DRP(uint8_t PortNum, USBPD_CAD_EVENT *pE
   */
 static uint32_t ManageStateAttached_SRC(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_TypeDef *pCCXX)
 {
+#if defined(_LOW_POWER) || defined(USBPDM1_VCC_FEATURE_ENABLED)
+  /* Enable type C state machine */
+  CLEAR_BIT(Ports[PortNum].husbpd->CR, UCPD_CR_CC1TCDIS | UCPD_CR_CC2TCDIS);
+
+  for (int32_t index = 0; index < CAD_DELAY_READ_CC_STATUS; index++)
+  {
+    __DSB();
+  };
+#endif /* _LOW_POWER || USBPDM1_VCC_FEATURE_ENABLED */
   CAD_HW_HandleTypeDef *_handle = &CAD_HW_Handles[PortNum];
   uint32_t _timing = CAD_DEFAULT_TIME;
 
@@ -1703,7 +1790,11 @@ static uint32_t ManageStateAttached_SRC(uint8_t PortNum, USBPD_CAD_EVENT *pEvent
   {
     /* Reset tPDDebounce flag*/
     _handle->CAD_tDebounce_flag   = USBPD_FALSE;
+#if  defined(_LOW_POWER)
+    _timing = CAD_VBUS_POLLING_TIME;
+#else
     _timing = CAD_INFINITE_TIME;
+#endif /* _LOW_POWER */
   }
 
   return _timing;
@@ -1727,7 +1818,7 @@ static uint32_t ManageStateAttachedWait_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pE
   CAD_Check_HW_SNK(PortNum);
   if (_handle->CurrentHWcondition == HW_Attachment)
   {
-    if (CAD_tDebounce > CAD_TCCDEBOUCE_THRESHOLD)
+    if (CAD_tDebounce > CAD_TCCDEBOUNCE_THRESHOLD)
     {
       if (USBPD_TRUE == USBPD_PWR_IF_GetVBUSStatus(PortNum, USBPD_PWR_VSAFE5V)) /* Check if Vbus is on */
       {
@@ -1740,6 +1831,37 @@ static uint32_t ManageStateAttachedWait_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pE
     }
     _handle->CAD_tDebounce_flag = USBPD_FALSE;
   }
+#if defined(_DEBUG_ACCESSORY)
+  else if (_handle->CurrentHWcondition == HW_Debug_Attachment)
+  {
+    if (CAD_tDebounce > CAD_TCCDEBOUNCE_THRESHOLD)
+    {
+      if (USBPD_TRUE == USBPD_PWR_IF_GetVBUSStatus(PortNum, USBPD_PWR_VSAFE5V)) /* Check if Vbus is on */
+      {
+        /* wait for tRpValueChange */
+        HAL_Delay(CAD_TRPVALUECHANGE);
+
+        HW_OrientationDetection(PortNum);
+
+        if (_handle->CurrentHWcondition == HW_Debug_Attachment)
+        {
+          HW_SignalAttachement(PortNum, _handle->cc);
+          /* Go to attached state */
+          _handle->cstate = USBPD_CAD_STATE_ATTACHED_DEBUG_ACCESSORY;
+          *pEvent = USBPD_CAD_EVENT_DEBUG;
+          *pCCXX = _handle->cc;
+        }
+        else /* undetermined orientation */
+        {
+          _handle->CAD_tDebounce_flag = USBPD_FALSE;
+          _handle->cstate             = USBPD_CAD_STATE_DETACHED;
+          BSP_USBPD_PWR_VBUSDeInit(PortNum);
+        }
+      }
+    }
+    _handle->CAD_tDebounce_flag = USBPD_FALSE;
+  }
+#endif /*_DEBUG_ACCESSORY */
   else
   {
     /* Start counting of CAD_tDebounce */
@@ -1747,12 +1869,12 @@ static uint32_t ManageStateAttachedWait_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pE
     {
       _handle->CAD_tDebounce_start = HAL_GetTick();
       _handle->CAD_tDebounce_flag = USBPD_TRUE;
-      _timing = CAD_TPDDEBOUCE_THRESHOLD;
+      _timing = CAD_TPDDEBOUNCE_THRESHOLD;
     }
     else /* CAD_tDebounce already running */
     {
       /* Evaluate CAD_tDebounce */
-      if ((HAL_GetTick() - _handle->CAD_tDebounce_start > CAD_TPDDEBOUCE_THRESHOLD))
+      if ((HAL_GetTick() - _handle->CAD_tDebounce_start > CAD_TPDDEBOUNCE_THRESHOLD))
       {
         _handle->CAD_tDebounce_flag = USBPD_FALSE;
         _handle->cstate             = USBPD_CAD_STATE_DETACHED;
@@ -1828,6 +1950,52 @@ static uint32_t ManageStateAttached_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pEvent
 
   return _timing;
 }
+#if defined (_DRP) && defined (_DEBUG_ACCESSORY)
+static uint32_t ManageStateAttached_DebugAccessory_DRP(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_TypeDef *pCCXX)
+{
+  return ManageStateAttached_DebugAccessory_SNK(PortNum, pEvent, pCCXX);
+}
+#endif
+
+#if defined(_DEBUG_ACCESSORY)
+/**
+  * @brief  Manage the attached state for Debug Accessory SINK
+  * @param  PortNum Port
+  * @param  pEvent  Pointer on CAD event based on @ref USBPD_CAD_EVENT
+  * @param  pCCXX   Pointer on CC Pin based on @ref CCxPin_TypeDef
+  * @retval Timeout value
+  */
+static uint32_t ManageStateAttached_DebugAccessory_SNK(uint8_t PortNum, USBPD_CAD_EVENT *pEvent, CCxPin_TypeDef *pCCXX)
+{
+  CAD_HW_HandleTypeDef *_handle = &CAD_HW_Handles[PortNum];
+  uint32_t _timing = CAD_DEFAULT_TIME;
+
+  /* Check if VBUS is removed */
+  if (USBPD_TRUE == USBPD_PWR_IF_GetVBUSStatus(PortNum, USBPD_PWR_SNKDETACH))
+  {
+    HW_SignalDetachment(PortNum);
+    /* Restart the toggle time */
+    _handle->CurrentHWcondition = HW_Detachment;
+    _handle->cstate             = USBPD_CAD_STATE_DETACHED;
+    Ports[PortNum].params->DebugAccessory = DAM_NOT_CONNECTED;
+
+    *pEvent = USBPD_CAD_EVENT_DETACHED;
+    *pCCXX = CCNONE;
+    _timing = 0;
+  }
+  else
+  {
+    _timing = CAD_VBUS_POLLING_TIME;
+  }
+
+#if defined(_LOW_POWER) || defined(USBPDM1_VCC_FEATURE_ENABLED)
+  /* Disable type C state machine */
+  SET_BIT(Ports[PortNum].husbpd->CR, UCPD_CR_CC1TCDIS | UCPD_CR_CC2TCDIS);
+#endif /* _LOW_POWER || USBPDM1_VCC_FEATURE_ENABLED */
+
+  return _timing;
+}
+#endif /* _DEBUG_ACCESSORY */
 #endif /* _SNK || _DRP */
 
 #if defined(TCPP0203_SUPPORT)
